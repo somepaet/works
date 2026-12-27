@@ -14,41 +14,67 @@
       display: flex;
       flex-direction: column;
     }
+    /* 極簡單行工具列 */
     header {
-      background: rgba(24, 24, 28, 0.95);
-      border-bottom: 1px solid #2e2e34;
-      padding: 10px 16px;
+      background: rgba(20, 20, 22, 0.96);
+      border-bottom: 1px solid #2a2a30;
+      height: 40px;
+      padding: 0 10px;
       display: flex;
-      flex-wrap: wrap;
+      flex-wrap: nowrap; /* 強制只有一行 */
       align-items: center;
       justify-content: space-between;
-      gap: 10px;
+      gap: 8px;
       position: sticky;
       top: 0;
       z-index: 100;
+      overflow-x: auto; /* 螢幕太窄時可左右滑動，不會折成兩行 */
+      scrollbar-width: none;
     }
-    .title { font-weight: 700; font-size: 15px; letter-spacing: 0.5px; }
-    .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-    button, select {
-      background: #282830;
-      color: #f0f0f0;
-      border: 1px solid #3f3f48;
-      border-radius: 6px;
-      padding: 6px 12px;
+    header::-webkit-scrollbar { display: none; }
+    .title {
+      font-weight: 600;
       font-size: 13px;
+      white-space: nowrap;
+      flex-shrink: 0;
+      color: #ddd;
+    }
+    .controls {
+      display: flex;
+      flex-wrap: nowrap;
+      align-items: center;
+      gap: 5px;
+      flex-shrink: 0;
+    }
+    button, select {
+      background: #26262e;
+      color: #f0f0f0;
+      border: 1px solid #3c3c46;
+      border-radius: 4px;
+      padding: 3px 8px;
+      font-size: 12px;
+      height: 26px;
+      line-height: 1;
+      white-space: nowrap;
       cursor: pointer;
     }
-    button:hover { background: #383842; }
+    button:hover { background: #363640; }
     button.active { background: #e6b84c; color: #141416; border-color: #e6b84c; font-weight: 600; }
-    .page-info { font-size: 13px; color: #bbb; min-width: 78px; text-align: center; }
+    .page-info {
+      font-size: 12px;
+      color: #bbb;
+      min-width: 58px;
+      text-align: center;
+      white-space: nowrap;
+    }
 
-    /* 翻頁模式 */
+    /* 翻頁模式：最大化顯示空間 */
     #reader-flip {
       flex: 1;
       display: flex;
       align-items: center;
       justify-content: center;
-      padding: 12px;
+      padding: 4px;
       position: relative;
       user-select: none;
     }
@@ -56,13 +82,13 @@
       display: flex;
       align-items: center;
       justify-content: center;
-      gap: 0; /* 無縫貼合，中間完全不留縫隙 */
+      gap: 0; /* 無縫貼合 */
       max-width: 100%;
     }
     .spread-container img {
       display: block;
-      max-height: calc(100vh - 96px);
-      max-width: 96vw;
+      max-height: calc(100vh - 48px); /* 只扣除單行工具列高度 */
+      max-width: 98vw;
       object-fit: contain;
       background: #000;
     }
@@ -71,7 +97,7 @@
     }
     .click-zone {
       position: fixed;
-      top: 56px;
+      top: 40px;
       bottom: 0;
       width: 30%;
       z-index: 10;
@@ -85,7 +111,7 @@
       display: none;
       flex-direction: column;
       align-items: center;
-      padding: 0 0 60px;
+      padding: 0 0 40px;
     }
     #reader-scroll img {
       width: 100%;
@@ -104,21 +130,21 @@
 <body>
 
 <header>
-  <div class="title">📖 連載進度閱讀器</div>
+  <div class="title">📖 閱讀器</div>
   <div class="controls">
-    <button id="btn-mode-flip" class="active">翻頁模式</button>
-    <button id="btn-mode-scroll">條漫模式</button>
-    <select id="sel-layout" title="版面設定">
+    <button id="btn-mode-flip" class="active">翻頁</button>
+    <button id="btn-mode-scroll">條漫</button>
+    <select id="sel-layout" title="版面">
       <option value="single">單頁</option>
-      <option value="double">雙頁跨頁</option>
+      <option value="double">雙頁</option>
     </select>
-    <select id="sel-dir" title="翻頁方向">
-      <option value="rtl">右 → 左（日漫）</option>
-      <option value="ltr">左 → 右（美漫）</option>
+    <select id="sel-dir" title="方向">
+      <option value="rtl">右→左</option>
+      <option value="ltr">左→右</option>
     </select>
-    <button id="btn-prev">上一頁</button>
+    <button id="btn-prev">‹</button>
     <span class="page-info" id="page-info">0 / 0</span>
-    <button id="btn-next">下一頁</button>
+    <button id="btn-next">›</button>
   </div>
 </header>
 
@@ -133,10 +159,10 @@
 <script>
   let pages = [];
   let currentIndex = 0;
-  let lastStepCount = 1; // 記錄目前畫面實際顯示了幾張圖（避免跨頁誤跳）
-  let mode = 'flip'; // 'flip' | 'scroll'
-  let layout = 'single'; // 'single' | 'double'
-  let dir = 'rtl'; // 'rtl' | 'ltr'
+  let lastStepCount = 1;
+  let mode = 'flip';
+  let layout = 'single';
+  let dir = 'rtl';
 
   const elFlip = document.getElementById('reader-flip');
   const elScroll = document.getElementById('reader-scroll');
@@ -153,16 +179,15 @@
       if (!res.ok) throw new Error('找不到 pages.json');
       pages = await res.json();
     } catch (e) {
-      elSpread.innerHTML = `<div class="empty-msg">尚未產生頁面清單（<code>pages.json</code>）。<br>請確認已建立 <code>pages/</code> 資料夾並放入漫畫圖片，等待 GitHub Actions 自動更新。</div>`;
+      elSpread.innerHTML = `<div class="empty-msg">尚未產生頁面清單（<code>pages.json</code>）。</div>`;
       return;
     }
 
     if (!pages.length) {
-      elSpread.innerHTML = `<div class="empty-msg"><code>pages/</code> 資料夾目前是空的，請上傳你的第一張漫畫頁面！</div>`;
+      elSpread.innerHTML = `<div class="empty-msg"><code>pages/</code> 資料夾目前是空的，請上傳你的漫畫頁面！</div>`;
       return;
     }
 
-    // 恢復上次閱讀進度
     const saved = parseInt(localStorage.getItem('manga_last_page') || '0', 10);
     if (saved >= 0 && saved < pages.length) currentIndex = saved;
 
@@ -173,7 +198,6 @@
     localStorage.setItem('manga_last_page', String(currentIndex));
   }
 
-  // 偵測圖片是否為橫圖（跨頁）
   function isLandscape(src) {
     return new Promise(resolve => {
       const img = new Image();
@@ -196,7 +220,6 @@
     if (layout === 'single') {
       currentIndex = Math.max(0, currentIndex - 1);
     } else {
-      // 雙頁模式往回翻時，檢查前一張與再前一張是否為橫圖跨頁
       const prev1 = currentIndex - 1;
       const prev1Wide = await isLandscape(pages[prev1]);
       if (prev1Wide || prev1 === 0) {
@@ -229,27 +252,24 @@
       } else {
         const nextSrc = pages[currentIndex + 1];
         const nextIsWide = nextSrc ? await isLandscape(nextSrc) : false;
-        // 若下一張是橫圖跨頁，這張先單獨顯示，避免跨頁被擠開
         slice = (!nextSrc || nextIsWide) ? [firstSrc] : [firstSrc, nextSrc];
         elSpread.className = 'spread-container' + (slice.length === 2 ? ' double' : '');
       }
 
       lastStepCount = slice.length;
-
-      // 日漫雙頁順序反轉（右邊是先看的頁）
       const displayList = (slice.length === 2 && dir === 'rtl') ? [...slice].reverse() : slice;
 
       displayList.forEach(src => {
         const img = document.createElement('img');
         img.src = src;
-        if (firstIsWide) img.style.maxWidth = '96vw';
+        if (firstIsWide) img.style.maxWidth = '98vw';
         elSpread.appendChild(img);
       });
 
       const endNum = Math.min(currentIndex + slice.length, pages.length);
       elInfo.textContent = slice.length > 1
-        ? `${currentIndex + 1}-${endNum} / ${pages.length}`
-        : `${currentIndex + 1} / ${pages.length}`;
+        ? `${currentIndex + 1}-${endNum}/${pages.length}`
+        : `${currentIndex + 1}/${pages.length}`;
     } else {
       elFlip.classList.add('hidden');
       elScroll.style.display = 'flex';
@@ -261,11 +281,10 @@
           elScroll.appendChild(img);
         });
       }
-      elInfo.textContent = `共 ${pages.length} 頁`;
+      elInfo.textContent = `${pages.length}頁`;
     }
   }
 
-  // 按鈕與選單事件
   btnFlip.onclick = () => { mode = 'flip'; btnFlip.classList.add('active'); btnScroll.classList.remove('active'); render(); };
   btnScroll.onclick = () => { mode = 'scroll'; btnScroll.classList.add('active'); btnFlip.classList.remove('active'); render(); };
   selLayout.onchange = (e) => { layout = e.target.value; render(); };
@@ -273,11 +292,9 @@
   document.getElementById('btn-prev').onclick = prevPage;
   document.getElementById('btn-next').onclick = nextPage;
 
-  // 點擊左右區域翻頁
   document.getElementById('zone-left').onclick = () => dir === 'rtl' ? nextPage() : prevPage();
   document.getElementById('zone-right').onclick = () => dir === 'rtl' ? prevPage() : nextPage();
 
-  // 鍵盤左右鍵翻頁
   window.addEventListener('keydown', (e) => {
     if (mode !== 'flip') return;
     if (e.key === 'ArrowLeft') dir === 'rtl' ? nextPage() : prevPage();
