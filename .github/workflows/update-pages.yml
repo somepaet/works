@@ -1,0 +1,42 @@
+name: Auto Generate Pages JSON
+
+on:
+  push:
+    paths:
+      - 'pages/**'
+      - '.github/workflows/update-pages.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Generate pages.json
+        run: |
+          python3 -c "
+          import os, json, re
+          def nat_key(s):
+              return [int(t) if t.isdigit() else t.lower() for t in re.split(r'(\d+)', s)]
+          exts = ('.png', '.jpg', '.jpeg', '.webp', '.gif')
+          files = []
+          if os.path.isdir('pages'):
+              for f in sorted(os.listdir('pages'), key=nat_key):
+                  if f.lower().endswith(exts):
+                      files.append(f'pages/{f}')
+          with open('pages.json', 'w', encoding='utf-8') as out:
+              json.dump(files, out, ensure_ascii=False, indent=2)
+          print(f'Indexed {len(files)} pages.')
+          "
+
+      - name: Commit pages.json
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add pages.json
+          git diff --staged --quiet || git commit -m "chore: auto update pages.json"
+          git push
