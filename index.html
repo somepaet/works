@@ -59,13 +59,63 @@
     }
     button:hover { background: #363640; }
     button.active { background: #e6b84c; color: #141416; border-color: #e6b84c; font-weight: 600; }
-    .page-info {
-      font-size: 12px;
-      color: #bbb;
-      min-width: 58px;
-      text-align: center;
-      white-space: nowrap;
+
+    /* 頁數 + 話數下拉選單容器 */
+    .page-menu-wrap {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
     }
+    .page-info {
+      background: #202026;
+      color: #ddd;
+      border: 1px solid #3c3c46;
+      border-radius: 4px;
+      font-size: 12px;
+      min-width: 68px;
+      height: 26px;
+      padding: 0 8px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      white-space: nowrap;
+      cursor: pointer;
+    }
+    .page-info:hover { background: #303038; }
+    .page-dropdown {
+      position: fixed;
+      top: 42px;
+      right: 10px;
+      background: #202026;
+      border: 1px solid #3f3f4a;
+      border-radius: 6px;
+      min-width: 140px;
+      max-height: 60vh;
+      overflow-y: auto;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+      z-index: 200;
+      display: none;
+      flex-direction: column;
+      padding: 4px;
+    }
+    .page-dropdown.open { display: flex; }
+    .page-dropdown button {
+      background: transparent;
+      border: none;
+      border-radius: 4px;
+      text-align: left;
+      padding: 6px 10px;
+      height: auto;
+      font-size: 13px;
+      color: #eee;
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .page-dropdown button:hover { background: #32323d; }
+    .page-dropdown button.current { color: #e6b84c; font-weight: 600; }
+    .ch-page-num { color: #888; font-size: 11px; }
 
     #reader-flip {
       flex: 1;
@@ -140,10 +190,14 @@
       <option value="ltr">左→右</option>
     </select>
     <button id="btn-prev">‹</button>
-    <span class="page-info" id="page-info">0 / 0</span>
+    <div class="page-menu-wrap">
+      <button class="page-info" id="page-info" title="點擊選擇話數">0 / 0 ▾</button>
+    </div>
     <button id="btn-next">›</button>
   </div>
 </header>
+
+<div class="page-dropdown" id="page-dropdown"></div>
 
 <main id="reader-flip">
   <div class="click-zone click-left" id="zone-left"></div>
@@ -155,24 +209,79 @@
 
 <script>
   let pages = [];
+  let chapters = []; // 自動偵測的話數清單 [{ label, num, index }]
   let currentIndex = 0;
   let lastStepCount = 1;
   let mode = 'flip';
   let layout = 'single';
   let dir = 'rtl';
-  let renderSeq = 0; // 避免快速連點時畫面錯亂
+  let renderSeq = 0;
 
-  // 圖片與尺寸快取：避免重複下載、瞬間切換
   const imageCache = new Map();
 
   const elFlip = document.getElementById('reader-flip');
   const elScroll = document.getElementById('reader-scroll');
   const elSpread = document.getElementById('spread');
   const elInfo = document.getElementById('page-info');
+  const elDropdown = document.getElementById('page-dropdown');
   const btnFlip = document.getElementById('btn-mode-flip');
   const btnScroll = document.getElementById('btn-mode-scroll');
   const selLayout = document.getElementById('sel-layout');
   const selDir = document.getElementById('sel-dir');
+
+  // 從檔名自動辨識各話開頭，統一顯示為 ch1、ch2、ch3...
+  function buildChapters() {
+    chapters = [];
+    const seen = new Set();
+    pages.forEach((src, index) => {
+      const filename = src.split('/').pop();
+      const m = filename.match(/ch0*(\d+)/i);
+      if (m) {
+        const num = parseInt(m[1], 10);
+        if (!seen.has(num)) {
+          seen.add(num);
+          chapters.push({ label: `ch${num}`, num, index });
+        }
+      }
+    });
+    renderDropdown();
+  }
+
+  function renderDropdown() {
+    elDropdown.innerHTML = '';
+    if (!chapters.length) {
+      const empty = document.createElement('button');
+      empty.textContent = '無偵測到話數';
+      empty.disabled = true;
+      elDropdown.appendChild(empty);
+      return;
+    }
+
+    chapters.forEach((ch, i) => {
+      const nextIdx = chapters[i + 1] ? chapters[i + 1].index : pages.length;
+      const isCurrent = currentIndex >= ch.index && currentIndex < nextIdx;
+      const btn = document.createElement('button');
+      if (isCurrent) btn.classList.add('current');
+      btn.innerHTML = `<span>${ch.label}</span><span class="ch-page-num">P.${ch.index + 1}</span>`;
+      btn.onclick = () => {
+        elDropdown.classList.remove('open');
+        jumpTo(ch.index);
+      };
+      elDropdown.appendChild(btn);
+    });
+  }
+
+  function jumpTo(index) {
+    currentIndex = Math.max(0, Math.min(index, pages.length - 1));
+    saveProgress();
+    if (mode === 'scroll') {
+      const targetImg = elScroll.children[currentIndex];
+      if (targetImg) targetImg.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    } else {
+      render();
+    }
+    renderDropdown();
+  }
 
   async function init() {
     try {
@@ -189,6 +298,8 @@
       return;
     }
 
+    buildChapters();
+
     const saved = parseInt(localStorage.getItem('manga_last_page') || '0', 10);
     if (saved >= 0 && saved < pages.length) currentIndex = saved;
 
@@ -199,19 +310,15 @@
     localStorage.setItem('manga_last_page', String(currentIndex));
   }
 
-  // 載入圖片並快取（同時判斷是否為橫圖跨頁）
   function loadImageInfo(src) {
     if (imageCache.has(src)) return imageCache.get(src);
     const promise = new Promise(resolve => {
       const img = new Image();
-      img.onload = () => {
-        const info = {
-          src,
-          isWide: img.naturalWidth > img.naturalHeight * 1.15,
-          loaded: true
-        };
-        resolve(info);
-      };
+      img.onload = () => resolve({
+        src,
+        isWide: img.naturalWidth > img.naturalHeight * 1.15,
+        loaded: true
+      });
       img.onerror = () => resolve({ src, isWide: false, loaded: false });
       img.src = src;
     });
@@ -219,13 +326,10 @@
     return promise;
   }
 
-  // 預載後面幾頁到瀏覽器快取
   function preloadUpcoming(fromIndex) {
     for (let i = 1; i <= 3; i++) {
       const target = fromIndex + i;
-      if (target < pages.length) {
-        loadImageInfo(pages[target]);
-      }
+      if (target < pages.length) loadImageInfo(pages[target]);
     }
   }
 
@@ -264,7 +368,6 @@
       elFlip.classList.remove('hidden');
       elScroll.style.display = 'none';
 
-      // 先在背景把圖片載入完成，這期間「保留原本畫面」不清空，避免黑屏
       const firstSrc = pages[currentIndex];
       const firstInfo = await loadImageInfo(firstSrc);
 
@@ -277,13 +380,11 @@
         }
       }
 
-      // 如果等待期間使用者又點了別頁，放棄這次舊的渲染
       if (seq !== renderSeq) return;
 
       lastStepCount = slice.length;
       const displayList = (slice.length === 2 && dir === 'rtl') ? [...slice].reverse() : slice;
 
-      // 建立好新元素後，一次性替換掉舊畫面
       const fragment = document.createDocumentFragment();
       displayList.forEach(src => {
         const img = document.createElement('img');
@@ -296,11 +397,10 @@
       elSpread.replaceChildren(fragment);
 
       const endNum = Math.min(currentIndex + slice.length, pages.length);
-      elInfo.textContent = slice.length > 1
+      elInfo.textContent = (slice.length > 1
         ? `${currentIndex + 1}-${endNum}/${pages.length}`
-        : `${currentIndex + 1}/${pages.length}`;
+        : `${currentIndex + 1}/${pages.length}`) + ' ▾';
 
-      // 渲染完成後，默默在背景預載接下來 3 頁
       preloadUpcoming(currentIndex + slice.length - 1);
     } else {
       elFlip.classList.add('hidden');
@@ -313,9 +413,20 @@
           elScroll.appendChild(img);
         });
       }
-      elInfo.textContent = `${pages.length}頁`;
+      elInfo.textContent = `${pages.length}頁 ▾`;
     }
+    renderDropdown();
   }
+
+  elInfo.onclick = (e) => {
+    e.stopPropagation();
+    elDropdown.classList.toggle('open');
+  };
+  document.addEventListener('click', (e) => {
+    if (!elDropdown.contains(e.target) && e.target !== elInfo) {
+      elDropdown.classList.remove('open');
+    }
+  });
 
   btnFlip.onclick = () => { mode = 'flip'; btnFlip.classList.add('active'); btnScroll.classList.remove('active'); render(); };
   btnScroll.onclick = () => { mode = 'scroll'; btnScroll.classList.add('active'); btnFlip.classList.remove('active'); render(); };
