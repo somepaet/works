@@ -14,21 +14,20 @@
       display: flex;
       flex-direction: column;
     }
-    /* 極簡單行工具列 */
     header {
       background: rgba(20, 20, 22, 0.96);
       border-bottom: 1px solid #2a2a30;
       height: 40px;
       padding: 0 10px;
       display: flex;
-      flex-wrap: nowrap; /* 強制只有一行 */
+      flex-wrap: nowrap;
       align-items: center;
       justify-content: space-between;
       gap: 8px;
       position: sticky;
       top: 0;
       z-index: 100;
-      overflow-x: auto; /* 螢幕太窄時可左右滑動，不會折成兩行 */
+      overflow-x: auto;
       scrollbar-width: none;
     }
     header::-webkit-scrollbar { display: none; }
@@ -68,7 +67,6 @@
       white-space: nowrap;
     }
 
-    /* 翻頁模式：最大化顯示空間 */
     #reader-flip {
       flex: 1;
       display: flex;
@@ -82,12 +80,12 @@
       display: flex;
       align-items: center;
       justify-content: center;
-      gap: 0; /* 無縫貼合 */
+      gap: 0;
       max-width: 100%;
     }
     .spread-container img {
       display: block;
-      max-height: calc(100vh - 48px); /* 只扣除單行工具列高度 */
+      max-height: calc(100vh - 48px);
       max-width: 98vw;
       object-fit: contain;
       background: #000;
@@ -106,7 +104,6 @@
     .click-left { left: 0; }
     .click-right { right: 0; }
 
-    /* 條漫模式 */
     #reader-scroll {
       display: none;
       flex-direction: column;
@@ -163,6 +160,10 @@
   let mode = 'flip';
   let layout = 'single';
   let dir = 'rtl';
+  let renderSeq = 0; // 避免快速連點時畫面錯亂
+
+  // 圖片與尺寸快取：避免重複下載、瞬間切換
+  const imageCache = new Map();
 
   const elFlip = document.getElementById('reader-flip');
   const elScroll = document.getElementById('reader-scroll');
@@ -198,13 +199,34 @@
     localStorage.setItem('manga_last_page', String(currentIndex));
   }
 
-  function isLandscape(src) {
-    return new Promise(resolve => {
+  // 載入圖片並快取（同時判斷是否為橫圖跨頁）
+  function loadImageInfo(src) {
+    if (imageCache.has(src)) return imageCache.get(src);
+    const promise = new Promise(resolve => {
       const img = new Image();
-      img.onload = () => resolve(img.naturalWidth > img.naturalHeight * 1.15);
-      img.onerror = () => resolve(false);
+      img.onload = () => {
+        const info = {
+          src,
+          isWide: img.naturalWidth > img.naturalHeight * 1.15,
+          loaded: true
+        };
+        resolve(info);
+      };
+      img.onerror = () => resolve({ src, isWide: false, loaded: false });
       img.src = src;
     });
+    imageCache.set(src, promise);
+    return promise;
+  }
+
+  // 預載後面幾頁到瀏覽器快取
+  function preloadUpcoming(fromIndex) {
+    for (let i = 1; i <= 3; i++) {
+      const target = fromIndex + i;
+      if (target < pages.length) {
+        loadImageInfo(pages[target]);
+      }
+    }
   }
 
   async function nextPage() {
@@ -221,13 +243,13 @@
       currentIndex = Math.max(0, currentIndex - 1);
     } else {
       const prev1 = currentIndex - 1;
-      const prev1Wide = await isLandscape(pages[prev1]);
-      if (prev1Wide || prev1 === 0) {
+      const prev1Info = await loadImageInfo(pages[prev1]);
+      if (prev1Info.isWide || prev1 === 0) {
         currentIndex = prev1;
       } else {
         const prev2 = currentIndex - 2;
-        const prev2Wide = await isLandscape(pages[prev2]);
-        currentIndex = prev2Wide ? prev1 : prev2;
+        const prev2Info = await loadImageInfo(pages[prev2]);
+        currentIndex = prev2Info.isWide ? prev1 : prev2;
       }
     }
     saveProgress();
@@ -236,40 +258,50 @@
 
   async function render() {
     if (!pages.length) return;
+    const seq = ++renderSeq;
 
     if (mode === 'flip') {
       elFlip.classList.remove('hidden');
       elScroll.style.display = 'none';
-      elSpread.innerHTML = '';
 
+      // 先在背景把圖片載入完成，這期間「保留原本畫面」不清空，避免黑屏
       const firstSrc = pages[currentIndex];
-      const firstIsWide = await isLandscape(firstSrc);
+      const firstInfo = await loadImageInfo(firstSrc);
 
-      let slice = [];
-      if (firstIsWide || layout === 'single') {
-        slice = [firstSrc];
-        elSpread.className = 'spread-container';
-      } else {
+      let slice = [firstSrc];
+      if (!firstInfo.isWide && layout === 'double') {
         const nextSrc = pages[currentIndex + 1];
-        const nextIsWide = nextSrc ? await isLandscape(nextSrc) : false;
-        slice = (!nextSrc || nextIsWide) ? [firstSrc] : [firstSrc, nextSrc];
-        elSpread.className = 'spread-container' + (slice.length === 2 ? ' double' : '');
+        if (nextSrc) {
+          const nextInfo = await loadImageInfo(nextSrc);
+          if (!nextInfo.isWide) slice = [firstSrc, nextSrc];
+        }
       }
+
+      // 如果等待期間使用者又點了別頁，放棄這次舊的渲染
+      if (seq !== renderSeq) return;
 
       lastStepCount = slice.length;
       const displayList = (slice.length === 2 && dir === 'rtl') ? [...slice].reverse() : slice;
 
+      // 建立好新元素後，一次性替換掉舊畫面
+      const fragment = document.createDocumentFragment();
       displayList.forEach(src => {
         const img = document.createElement('img');
         img.src = src;
-        if (firstIsWide) img.style.maxWidth = '98vw';
-        elSpread.appendChild(img);
+        if (firstInfo.isWide) img.style.maxWidth = '98vw';
+        fragment.appendChild(img);
       });
+
+      elSpread.className = 'spread-container' + (slice.length === 2 ? ' double' : '');
+      elSpread.replaceChildren(fragment);
 
       const endNum = Math.min(currentIndex + slice.length, pages.length);
       elInfo.textContent = slice.length > 1
         ? `${currentIndex + 1}-${endNum}/${pages.length}`
         : `${currentIndex + 1}/${pages.length}`;
+
+      // 渲染完成後，默默在背景預載接下來 3 頁
+      preloadUpcoming(currentIndex + slice.length - 1);
     } else {
       elFlip.classList.add('hidden');
       elScroll.style.display = 'flex';
