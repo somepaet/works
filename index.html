@@ -229,16 +229,30 @@
   const selLayout = document.getElementById('sel-layout');
   const selDir = document.getElementById('sel-dir');
 
-  // 從檔名自動辨識各話開頭，統一顯示為 ch1、ch2、ch3...
+  // 從檔名自動辨識各話開頭，並指定 ch2 開頭為 ch2_0401.jpg
   function buildChapters() {
     chapters = [];
     const seen = new Set();
+
+    // 手動指定特定話數的開頭檔名
+    const manualStarts = {
+      2: 'ch2_0401.jpg'
+    };
+
     pages.forEach((src, index) => {
       const filename = src.split('/').pop();
       const m = filename.match(/ch0*(\d+)/i);
       if (m) {
         const num = parseInt(m[1], 10);
         if (!seen.has(num)) {
+          if (manualStarts[num]) {
+            const targetIdx = pages.findIndex(p => p.split('/').pop().toLowerCase() === manualStarts[num].toLowerCase());
+            if (targetIdx !== -1) {
+              seen.add(num);
+              chapters.push({ label: `ch${num}`, num, index: targetIdx });
+              return;
+            }
+          }
           seen.add(num);
           chapters.push({ label: `ch${num}`, num, index });
         }
