@@ -40,7 +40,7 @@
     }
     button:hover { background: #383842; }
     button.active { background: #e6b84c; color: #141416; border-color: #e6b84c; font-weight: 600; }
-    .page-info { font-size: 13px; color: #bbb; min-width: 72px; text-align: center; }
+    .page-info { font-size: 13px; color: #bbb; min-width: 78px; text-align: center; }
 
     /* 翻頁模式 */
     #reader-flip {
@@ -48,7 +48,7 @@
       display: flex;
       align-items: center;
       justify-content: center;
-      padding: 16px;
+      padding: 12px;
       position: relative;
       user-select: none;
     }
@@ -56,17 +56,19 @@
       display: flex;
       align-items: center;
       justify-content: center;
-      gap: 4px;
+      gap: 0; /* 無縫貼合，中間完全不留縫隙 */
       max-width: 100%;
     }
     .spread-container img {
-      max-height: calc(100vh - 110px);
-      max-width: 100%;
+      display: block;
+      max-height: calc(100vh - 96px);
+      max-width: 96vw;
       object-fit: contain;
-      box-shadow: 0 8px 30px rgba(0,0,0,0.6);
       background: #000;
     }
-    .spread-container.double img { max-width: 49vw; }
+    .spread-container.double img {
+      max-width: 49vw;
+    }
     .click-zone {
       position: fixed;
       top: 56px;
@@ -131,6 +133,7 @@
 <script>
   let pages = [];
   let currentIndex = 0;
+  let lastStepCount = 1; // 記錄目前畫面實際顯示了幾張圖（避免跨頁誤跳）
   let mode = 'flip'; // 'flip' | 'scroll'
   let layout = 'single'; // 'single' | 'double'
   let dir = 'rtl'; // 'rtl' | 'ltr'
@@ -170,46 +173,76 @@
     localStorage.setItem('manga_last_page', String(currentIndex));
   }
 
-  function step() {
-    return layout === 'double' ? 2 : 1;
+  // 偵測圖片是否為橫圖（跨頁）
+  function isLandscape(src) {
+    return new Promise(resolve => {
+      const img = new Image();
+      img.onload = () => resolve(img.naturalWidth > img.naturalHeight * 1.15);
+      img.onerror = () => resolve(false);
+      img.src = src;
+    });
   }
 
-  function nextPage() {
-    if (currentIndex + step() < pages.length) {
-      currentIndex += step();
+  async function nextPage() {
+    if (currentIndex + lastStepCount < pages.length) {
+      currentIndex += lastStepCount;
       saveProgress();
-      render();
+      await render();
     }
   }
 
-  function prevPage() {
-    if (currentIndex - step() >= 0) {
-      currentIndex -= step();
-      saveProgress();
-      render();
-    } else if (currentIndex > 0) {
-      currentIndex = 0;
-      saveProgress();
-      render();
+  async function prevPage() {
+    if (currentIndex <= 0) return;
+    if (layout === 'single') {
+      currentIndex = Math.max(0, currentIndex - 1);
+    } else {
+      // 雙頁模式往回翻時，檢查前一張與再前一張是否為橫圖跨頁
+      const prev1 = currentIndex - 1;
+      const prev1Wide = await isLandscape(pages[prev1]);
+      if (prev1Wide || prev1 === 0) {
+        currentIndex = prev1;
+      } else {
+        const prev2 = currentIndex - 2;
+        const prev2Wide = await isLandscape(pages[prev2]);
+        currentIndex = prev2Wide ? prev1 : prev2;
+      }
     }
+    saveProgress();
+    await render();
   }
 
-  function render() {
+  async function render() {
     if (!pages.length) return;
 
     if (mode === 'flip') {
       elFlip.classList.remove('hidden');
       elScroll.style.display = 'none';
-      elSpread.className = 'spread-container' + (layout === 'double' ? ' double' : '');
       elSpread.innerHTML = '';
 
-      const slice = layout === 'double' ? pages.slice(currentIndex, currentIndex + 2) : [pages[currentIndex]];
+      const firstSrc = pages[currentIndex];
+      const firstIsWide = await isLandscape(firstSrc);
+
+      let slice = [];
+      if (firstIsWide || layout === 'single') {
+        slice = [firstSrc];
+        elSpread.className = 'spread-container';
+      } else {
+        const nextSrc = pages[currentIndex + 1];
+        const nextIsWide = nextSrc ? await isLandscape(nextSrc) : false;
+        // 若下一張是橫圖跨頁，這張先單獨顯示，避免跨頁被擠開
+        slice = (!nextSrc || nextIsWide) ? [firstSrc] : [firstSrc, nextSrc];
+        elSpread.className = 'spread-container' + (slice.length === 2 ? ' double' : '');
+      }
+
+      lastStepCount = slice.length;
+
       // 日漫雙頁順序反轉（右邊是先看的頁）
-      const displayList = (layout === 'double' && dir === 'rtl') ? [...slice].reverse() : slice;
+      const displayList = (slice.length === 2 && dir === 'rtl') ? [...slice].reverse() : slice;
 
       displayList.forEach(src => {
         const img = document.createElement('img');
         img.src = src;
+        if (firstIsWide) img.style.maxWidth = '96vw';
         elSpread.appendChild(img);
       });
 
