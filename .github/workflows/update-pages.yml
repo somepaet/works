@@ -1,4 +1,4 @@
-name: Auto Generate Pages JSON
+name: Auto Generate Pages JSON (with PDF support)
 
 on:
   push:
@@ -16,27 +16,51 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Generate pages.json
+      - name: Install PDF converter (poppler-utils)
+        run: sudo apt-get update && sudo apt-get install -y poppler-utils
+
+      - name: Convert PDFs & Generate pages.json
         run: |
           python3 -c "
-          import os, json, re
+          import os, json, re, subprocess, shutil
+
           def nat_key(s):
               return [int(t) if t.isdigit() else t.lower() for t in re.split(r'(\d+)', s)]
+
           exts = ('.png', '.jpg', '.jpeg', '.webp', '.gif')
+          out_dir = 'pages_rendered'
+          if os.path.exists(out_dir):
+              shutil.rmtree(out_dir)
+          os.makedirs(out_dir, exist_ok=True)
+
           files = []
           if os.path.isdir('pages'):
               for f in sorted(os.listdir('pages'), key=nat_key):
-                  if f.lower().endswith(exts):
+                  full_path = os.path.join('pages', f)
+                  if not os.path.isfile(full_path):
+                      continue
+                  lower = f.lower()
+                  if lower.endswith(exts):
                       files.append(f'pages/{f}')
+                  elif lower.endswith('.pdf'):
+                      base = os.path.splitext(f)[0]
+                      prefix = os.path.join(out_dir, base)
+                      # 把 PDF 每一頁轉成 150 DPI 的 JPG
+                      subprocess.run(['pdftoppm', '-jpeg', '-r', '150', full_path, prefix], check=True)
+                      # 抓取轉出來的圖片並照順序加入清單
+                      gen = [g for g in os.listdir(out_dir) if g.startswith(base + '-') and g.endswith('.jpg')]
+                      for g in sorted(gen, key=nat_key):
+                          files.append(f'{out_dir}/{g}')
+
           with open('pages.json', 'w', encoding='utf-8') as out:
               json.dump(files, out, ensure_ascii=False, indent=2)
           print(f'Indexed {len(files)} pages.')
           "
 
-      - name: Commit pages.json
+      - name: Commit generated files
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add pages.json
-          git diff --staged --quiet || git commit -m "chore: auto update pages.json"
+          git add pages.json pages_rendered
+          git diff --staged --quiet || git commit -m "chore: auto convert PDFs & update pages.json"
           git push
