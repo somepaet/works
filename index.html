@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>我的漫畫連載閱讀器</title>
+  <title>ㄆㄐ漫畫連載</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
@@ -457,6 +457,41 @@
     if (e.key === 'ArrowLeft') dir === 'rtl' ? nextPage() : prevPage();
     if (e.key === 'ArrowRight') dir === 'rtl' ? prevPage() : nextPage();
   });
+
+  // === 手機/觸控左右滑動翻頁 ===
+  let touchStartX = 0;
+  let touchStartY = 0;
+  let isSwiping = false;
+  const SWIPE_THRESHOLD = 45; // 觸發翻頁的最小滑動距離 (px)
+
+  elFlip.addEventListener('touchstart', (e) => {
+    if (mode !== 'flip' || e.touches.length !== 1) {
+      isSwiping = false;
+      return;
+    }
+    touchStartX = e.touches[0].clientX;
+    touchStartY = e.touches[0].clientY;
+    isSwiping = true;
+  }, { passive: true });
+
+  elFlip.addEventListener('touchend', (e) => {
+    if (!isSwiping || mode !== 'flip' || e.changedTouches.length !== 1) return;
+    isSwiping = false;
+
+    const deltaX = e.changedTouches[0].clientX - touchStartX;
+    const deltaY = e.changedTouches[0].clientY - touchStartY;
+
+    // 確認水平滑動距離超過門檻，且大於垂直滑動距離（避免上下滑動時誤翻）
+    if (Math.abs(deltaX) >= SWIPE_THRESHOLD && Math.abs(deltaX) > Math.abs(deltaY)) {
+      if (deltaX < 0) {
+        // 往左滑：左→右模式翻到下一頁；右→左（日漫）模式翻回上一頁
+        dir === 'rtl' ? prevPage() : nextPage();
+      } else {
+        // 往右滑：右→左（日漫）模式翻到下一頁；左→右模式翻回上一頁
+        dir === 'rtl' ? nextPage() : prevPage();
+      }
+    }
+  }, { passive: true });
 
   init();
 </script>
